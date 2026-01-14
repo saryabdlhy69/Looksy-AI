@@ -3,9 +3,25 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { View, TouchableOpacity, StyleSheet, Text } from "react-native";
+import {
+  View,
+  TouchableOpacity,
+  StyleSheet,
+  Text,
+  Alert,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+} from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useNavigation } from "@react-navigation/native"; // Ny import för navigation
+import {
+  sendEmailVerification,
+  signInWithPhoneNumber,
+  RecaptchaVerifier,
+} from "firebase/auth";
+import { auth } from "./config/firebaseConfig"; // Uppdatera sökvägen till din Firebase-konfig
 
 // Dina nya screens
 import BuyPage from "./src/screens/BuyPage";
@@ -147,6 +163,145 @@ function MainTabs() {
   );
 }
 
+// Uppdaterad VerificationFallbackScreen med knapp för att kontrollera status
+function VerificationFallbackScreen() {
+  const { user, setIsVerified, checkVerificationStatus } = useAuth(); // Lägg till checkVerificationStatus
+  const [verificationMethod, setVerificationMethod] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState(user?.phoneNumber || "");
+  const [verificationCode, setVerificationCode] = useState("");
+  const [confirmationResult, setConfirmationResult] = useState(null);
+
+  const handleSendVerification = async () => {
+    if (!verificationMethod) {
+      Alert.alert("Fel", "Välj en verifieringsmetod.");
+      return;
+    }
+
+    try {
+      console.log("Försöker skicka verifiering via:", verificationMethod);
+      if (verificationMethod === "email") {
+        await sendEmailVerification(auth.currentUser);
+        console.log("Email-verifiering skickad till:", auth.currentUser.email);
+        Alert.alert(
+          "Verifiering skickad",
+          "Kontrollera din e-post och klicka på länken. Öppna appen igen efter verifiering."
+        );
+      } else if (verificationMethod === "phone") {
+        if (!phoneNumber) {
+          Alert.alert("Fel", "Ange ditt telefonnummer.");
+          return;
+        }
+        console.log("Försöker skicka SMS till:", phoneNumber);
+        const recaptchaVerifier = new RecaptchaVerifier(
+          "recaptcha-container",
+          {},
+          auth
+        );
+        const result = await signInWithPhoneNumber(
+          auth,
+          phoneNumber,
+          recaptchaVerifier
+        );
+        setConfirmationResult(result);
+        console.log("SMS skickat till:", phoneNumber);
+        Alert.alert("Kod skickad", "Ange koden från SMS:et.");
+      }
+    } catch (error) {
+      console.error("Fel vid sändning:", error);
+      Alert.alert("Fel", `Kunde inte skicka verifiering: ${error.message}`);
+    }
+  };
+
+  const confirmCode = async () => {
+    if (!verificationCode) {
+      Alert.alert("Fel", "Ange verifieringskoden.");
+      return;
+    }
+
+    try {
+      console.log("Bekräftar kod:", verificationCode);
+      if (confirmationResult) {
+        await confirmationResult.confirm(verificationCode);
+        setIsVerified(true);
+        console.log("Verifiering lyckades");
+        Alert.alert("Verifierad!", "Du är nu verifierad.");
+      }
+    } catch (error) {
+      console.error("Fel vid bekräftelse:", error);
+      Alert.alert("Fel", `Ogiltig kod: ${error.message}`);
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    >
+      <View
+        style={{
+          flex: 1,
+          justifyContent: "center",
+          alignItems: "center",
+          padding: 20,
+        }}
+      >
+        <Text style={{ fontSize: 18, marginBottom: 20, textAlign: "center" }}>
+          Väntar på verifiering... Kontrollera din e-post eller ange kod.
+        </Text>
+        <TouchableOpacity
+          style={styles.button}
+          onPress={() => setVerificationMethod("email")}
+        >
+          <Text>Verifiera via e-post</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.button}
+          onPress={() => setVerificationMethod("phone")}
+        >
+          <Text>Verifiera via telefon</Text>
+        </TouchableOpacity>
+        {verificationMethod === "phone" && (
+          <TextInput
+            style={styles.input}
+            placeholder="Telefonnummer"
+            value={phoneNumber}
+            onChangeText={setPhoneNumber}
+            keyboardType="phone-pad"
+          />
+        )}
+        <TouchableOpacity
+          style={styles.button}
+          onPress={handleSendVerification}
+        >
+          <Text>Skicka verifiering</Text>
+        </TouchableOpacity>
+        {confirmationResult && (
+          <>
+            <TextInput
+              style={styles.input}
+              placeholder="Ange verifieringskod"
+              value={verificationCode}
+              onChangeText={setVerificationCode}
+              keyboardType="numeric"
+            />
+            <TouchableOpacity style={styles.button} onPress={confirmCode}>
+              <Text>Bekräfta kod</Text>
+            </TouchableOpacity>
+          </>
+        )}
+        {/* Ny knapp för att kontrollera status manuellt */}
+        <TouchableOpacity
+          style={styles.button}
+          onPress={checkVerificationStatus}
+        >
+          <Text>Kontrollera verifieringsstatus</Text>
+        </TouchableOpacity>
+        <View id="recaptcha-container" />
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
 function AppNavigator() {
   const { user, loading, hasAnsweredQuestions, isVerified } = useAuth(); // Lägg till isVerified
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(false);
@@ -192,22 +347,10 @@ function AppNavigator() {
           <Stack.Screen name="ModelCreator" component={ModelCreator} />
         </>
       ) : (
-        // Fallback: Användaren är inloggad men inte verifierad – visa vänt-skärm eller auth
+        // Fallback: Användaren är inloggad men inte verifierad – visa förbättrad skärm
         <Stack.Screen
-          name="WaitingForVerification"
-          component={() => (
-            <View
-              style={{
-                flex: 1,
-                justifyContent: "center",
-                alignItems: "center",
-              }}
-            >
-              <Text>
-                Väntar på verifiering... Kontrollera din e-post eller ange kod.
-              </Text>
-            </View>
-          )}
+          name="VerificationFallback"
+          component={VerificationFallbackScreen}
         />
       )}
     </Stack.Navigator>
@@ -250,5 +393,21 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.2,
     shadowRadius: 2,
+  },
+  button: {
+    backgroundColor: "gold",
+    padding: 10,
+    borderRadius: 5,
+    alignItems: "center",
+    marginVertical: 5,
+    width: 200,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: "#ddd",
+    padding: 10,
+    marginVertical: 5,
+    borderRadius: 5,
+    width: 200,
   },
 });

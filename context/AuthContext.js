@@ -11,6 +11,27 @@ export const AuthProvider = ({ children }) => {
   const [hasAnsweredQuestions, setHasAnsweredQuestions] = useState(false);
   const [isVerified, setIsVerified] = useState(false); // Ny flagga för verifiering (särskilt för telefon)
 
+  // Lägg till denna funktion i AuthContext
+  const checkVerificationStatus = async () => {
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      await currentUser.reload(); // Uppdatera användaren från Firebase
+      if (currentUser.emailVerified) {
+        console.log("Verifiering bekräftad manuellt");
+        // Uppdatera state och navigera
+        setUser(currentUser);
+        // Navigation hanteras av AppNavigator
+      } else {
+        Alert.alert(
+          "Inte verifierad",
+          "Försök igen eller kontrollera din e-post."
+        );
+      }
+    }
+  };
+
+  // Lägg till i provider-value: checkVerificationStatus
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
